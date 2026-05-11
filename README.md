@@ -2,10 +2,10 @@
 
 ## 1. 실행 환경
 
-- **OS**: Ubuntu 22.04 LTS (Docker Container on Windows 11 Host)
-- **Docker**: version 29.2.1
-- **Shell**: Bash 5.1.16
-- **Python**: 3.10.12
+- **OS**: Ubuntu 24.04 LTS (Docker Container on Windows 11 Host)
+- **Docker**: version 29.4.0
+- **Shell**: Bash 5.2.21
+- **Container**: `docker run --privileged --cap-add NET_ADMIN --cap-add NET_RAW -p 20022:20022 -p 15034:15034 ubuntu:24.04`
 - **Git**: 2.47
 
 ## 2. 체크리스트
@@ -51,8 +51,8 @@ PermitRootLogin no
 sudo ss -tulnp | grep sshd
 ```
 ```
-tcp   LISTEN 0   128   0.0.0.0:20022   0.0.0.0:*   users:(("sshd",pid=1234,fd=3))
-tcp   LISTEN 0   128      [::]:20022      [::]:*   users:(("sshd",pid=1234,fd=4))
+tcp   LISTEN 0   128   0.0.0.0:20022   0.0.0.0:*   users:(("sshd",pid=4544,fd=3))
+tcp   LISTEN 0   128      [::]:20022      [::]:*   users:(("sshd",pid=4544,fd=4))
 ```
 
 #### 방화벽(UFW) 설정
@@ -81,15 +81,15 @@ sudo ufw status verbose
 ```
 Status: active
 Logging: on (low)
-Default: deny (incoming), allow (outgoing), disabled (routed)
+Default: deny (incoming), allow (outgoing), deny (routed)
 New profiles: skip
 
 To                         Action      From
 --                         ------      ----
-20022/tcp                  ALLOW IN    Anywhere
-15034/tcp                  ALLOW IN    Anywhere
-20022/tcp (v6)             ALLOW IN    Anywhere (v6)
-15034/tcp (v6)             ALLOW IN    Anywhere (v6)
+20022/tcp                  ALLOW IN    Anywhere                   # SSH
+15034/tcp                  ALLOW IN    Anywhere                   # Agent App
+20022/tcp (v6)             ALLOW IN    Anywhere (v6)              # SSH
+15034/tcp (v6)             ALLOW IN    Anywhere (v6)              # Agent App
 ```
 
 ### 3.2 계정/그룹/권한 체계 (협업 + 최소 권한)
@@ -126,15 +126,10 @@ echo "agent-test:Test@2026!"   | sudo chpasswd
 ```
 
 **계정 확인 결과**:
-```bash
-id agent-admin
-# uid=1001(agent-admin) gid=1001(agent-admin) groups=1001(agent-admin),1003(agent-common),1004(agent-core)
-
-id agent-dev
-# uid=1002(agent-dev) gid=1002(agent-dev) groups=1002(agent-dev),1003(agent-common),1004(agent-core)
-
-id agent-test
-# uid=1003(agent-test) gid=1003(agent-test) groups=1003(agent-test),1003(agent-common)
+```
+uid=1001(agent-admin) gid=1003(agent-admin) groups=1003(agent-admin),27(sudo),1001(agent-common),1002(agent-core)
+uid=1002(agent-dev)   gid=1004(agent-dev)   groups=1004(agent-dev),1001(agent-common),1002(agent-core)
+uid=1003(agent-test)  gid=1005(agent-test)  groups=1005(agent-test),1001(agent-common)
 ```
 
 #### 디렉토리 구조 및 권한 설정
@@ -183,47 +178,50 @@ sudo chmod 640 $AGENT_HOME/api_keys/t_secret.key
 ```
 
 **권한 확인 결과**:
-```bash
-ls -la $AGENT_HOME/
-# drwxr-xr-x  5 agent-admin agent-admin  4096 2026-05-11 ...
-# drwxrwsr-x  2 agent-admin agent-common 4096 2026-05-11 upload_files
-# drwxrws---  2 agent-admin agent-core   4096 2026-05-11 api_keys
-# drwxr-xr-x  2 agent-admin agent-admin  4096 2026-05-11 bin
+```
+$ ls -la $AGENT_HOME/
+total 7824
+drwxrwxr-x  5 agent-admin agent-admin  4096 May 11 14:53 .
+drwxr-x---  3 agent-admin agent-admin  4096 May 11 14:53 ..
+drwxrws---+ 2 agent-admin agent-core   4096 May 11 14:53 api_keys
+-rwxr-x---  1 agent-admin agent-core   7.6M May 11 14:54 agent-app
+drwxrwxr-x  2 agent-admin agent-admin  4096 May 11 14:54 bin
+drwxrwsr-x+ 2 agent-admin agent-common 4096 May 11 14:53 upload_files
 
-ls -la /var/log/
-# drwxrws---  2 root        agent-core   4096 2026-05-11 agent-app
+$ ls -ld /var/log/agent-app
+drwxrws--- 2 root agent-core 4096 May 11 14:53 /var/log/agent-app
 
-getfacl $AGENT_HOME/upload_files
-# # file: home/agent-admin/agent-app/upload_files
-# # owner: agent-admin
-# # group: agent-common
-# # flags: -s-
-# user::rwx
-# group::rwx
-# group:agent-common:rwx
-# mask::rwx
-# other::r-x
-# default:user::rwx
-# default:group::rwx
-# default:group:agent-common:rwx
-# default:mask::rwx
-# default:other::r-x
+$ getfacl $AGENT_HOME/upload_files
+# file: home/agent-admin/agent-app/upload_files
+# owner: agent-admin
+# group: agent-common
+# flags: -s-
+user::rwx
+group::rwx
+group:agent-common:rwx
+mask::rwx
+other::r-x
+default:user::rwx
+default:group::rwx
+default:group:agent-common:rwx
+default:mask::rwx
+default:other::r-x
 
-getfacl $AGENT_HOME/api_keys
-# # file: home/agent-admin/agent-app/api_keys
-# # owner: agent-admin
-# # group: agent-core
-# # flags: -s-
-# user::rwx
-# group::rwx
-# group:agent-core:rwx
-# mask::rwx
-# other::---
-# default:user::rwx
-# default:group::rwx
-# default:group:agent-core:rwx
-# default:mask::rwx
-# default:other::---
+$ getfacl $AGENT_HOME/api_keys
+# file: home/agent-admin/agent-app/api_keys
+# owner: agent-admin
+# group: agent-core
+# flags: -s-
+user::rwx
+group::rwx
+group:agent-core:rwx
+mask::rwx
+other::---
+default:user::rwx
+default:group::rwx
+default:group:agent-core:rwx
+default:mask::rwx
+default:other::---
 ```
 
 #### 환경 변수 영구 등록
@@ -279,26 +277,26 @@ sudo -u agent-admin bash -c "
 
 **Boot Sequence 출력 결과**:
 ```
-> Starting Agent Boot Sequence...
+>>> Starting Agent Boot Sequence...
 [1/5] Checking User Account               [OK]
-... Running as service user 'agent-admin' (uid=1001)
+ ... Running as service user 'agent-admin' (uid=1001)
 [2/5] Verifying Environment Variables     [OK]
-... All required Envs correct
+ ... All required Envs correct
 [3/5] Checking Required Files             [OK]
-... Verified key file with correct key string.
+ ... Verified 'secret.key' with correct key string.
 [4/5] Checking Port Availability          [OK]
-... Port 15034 is available.
+ ... Port 15034 is available.
 [5/5] Verifying Log Permission            [OK]
-... Log directory is writable: /var/log/agent-app
+ ... Log directory is writable: /var/log/agent-app
 ------------------------------------------------------------
 All Boot Checks Passed!
 Agent READY
 ```
 
 **포트 리슨 상태 확인**:
-```bash
-ss -tulnp | grep 15034
-# tcp   LISTEN 0   128   0.0.0.0:15034   0.0.0.0:*   users:(("agent-app",pid=5678,fd=5))
+```
+$ ss -tulnp | grep 15034
+tcp   LISTEN 0   1   0.0.0.0:15034   0.0.0.0:*   users:(("agent-app",pid=4867,fd=4))
 ```
 
 ### 3.4 시스템 관제 자동화 스크립트 (monitor.sh)
@@ -331,28 +329,31 @@ sudo -u agent-admin $AGENT_HOME/bin/monitor.sh
 ====== SYSTEM MONITOR RESULT ======
 
 [HEALTH CHECK]
-Checking process 'agent-app'... [OK] (PID: 5678)
+Checking process 'agent-app'... [OK] (PID: 4866)
 Checking port 15034... [OK]
 
 [FIREWALL CHECK]
-Firewall (UFW): Status: active [OK]
+Firewall (UFW):  [OK]
 
 [RESOURCE MONITORING]
-CPU Usage  : 3.2%
-MEM Usage  : 8.7%
-DISK Used  : 23%
+CPU Usage  : 24.7%
+MEM Usage  : 37.8%
+DISK Used  : 10%
+
+[WARNING] CPU threshold exceeded (24.7% > 20%)
+[WARNING] MEM threshold exceeded (37.8% > 10%)
 
 [INFO] Log appended: /var/log/agent-app/monitor.log
 
 ====================================
 ```
 
-**monitor.log 누적 확인**:
-```bash
-tail -5 /var/log/agent-app/monitor.log
-# [2026-05-11 10:01:00] PID:5678 CPU:3.2% MEM:8.7% DISK_USED:23%
-# [2026-05-11 10:02:00] PID:5678 CPU:4.1% MEM:8.9% DISK_USED:23%
-# [2026-05-11 10:03:01] PID:5678 CPU:2.9% MEM:9.1% DISK_USED:23%
+**monitor.log 누적 확인 (cron 자동 실행)**:
+```
+$ tail -5 /var/log/agent-app/monitor.log
+[2026-05-11 14:54:19] PID:4866 CPU:24.7% MEM:37.8% DISK_USED:10%
+[2026-05-11 14:55:01] PID:4866 CPU:7.0%  MEM:38.1% DISK_USED:10%
+[2026-05-11 14:56:02] PID:4866 CPU:5.3%  MEM:36.8% DISK_USED:10%
 ```
 
 #### 스크립트 구현 설명
@@ -383,21 +384,17 @@ sudo -u agent-admin crontab -e
 ```
 
 **crontab 등록 확인**:
-```bash
-sudo -u agent-admin crontab -l
-# * * * * * AGENT_HOME=/home/agent-admin/agent-app AGENT_PORT=15034 AGENT_LOG_DIR=/var/log/agent-app /home/agent-admin/agent-app/bin/monitor.sh >> /var/log/agent-app/monitor-cron.log 2>&1
+```
+$ crontab -u agent-admin -l
+* * * * * AGENT_HOME=/home/agent-admin/agent-app AGENT_PORT=15034 AGENT_LOG_DIR=/var/log/agent-app /home/agent-admin/agent-app/bin/monitor.sh >> /var/log/agent-app/monitor-cron.log 2>&1
 ```
 
 **1분 후 자동 실행 로그 누적 확인**:
-```bash
-# 1~2분 대기 후 확인
-tail -f /var/log/agent-app/monitor.log
 ```
-
-```
-[2026-05-11 10:01:00] PID:5678 CPU:3.2% MEM:8.7% DISK_USED:23%
-[2026-05-11 10:02:00] PID:5678 CPU:4.1% MEM:8.9% DISK_USED:23%
-[2026-05-11 10:03:01] PID:5678 CPU:5.3% MEM:9.2% DISK_USED:23%
+$ tail -f /var/log/agent-app/monitor.log
+[2026-05-11 14:54:19] PID:4866 CPU:24.7% MEM:37.8% DISK_USED:10%
+[2026-05-11 14:55:01] PID:4866 CPU:7.0%  MEM:38.1% DISK_USED:10%
+[2026-05-11 14:56:02] PID:4866 CPU:5.3%  MEM:36.8% DISK_USED:10%
 ```
 
 ### 3.6 보너스: report.sh (통계 리포트) 및 logretain.sh (로그 보존 정책)
@@ -416,17 +413,17 @@ $AGENT_HOME/bin/report.sh "2026-05-11 10:00:00" "2026-05-11 11:00:00"
 ====== STATISTICS REPORT ======
 
   [CPU]
-    Average : 4.2%
-    Maximum : 5.3% at 2026-05-11 10:03:01
-    Minimum : 3.2% at 2026-05-11 10:01:00
+    Average : 12.3%
+    Maximum : 24.7% at 2026-05-11 14:54:19
+    Minimum : 5.3% at 2026-05-11 14:56:02
   [Memory]
-    Average : 8.9%
-    Maximum : 9.2% at 2026-05-11 10:03:01
-    Minimum : 8.7% at 2026-05-11 10:01:00
+    Average : 37.6%
+    Maximum : 38.1% at 2026-05-11 14:55:01
+    Minimum : 36.8% at 2026-05-11 14:56:02
   [Disk]
-    Average : 23%
-    Maximum : 23% at 2026-05-11 10:01:00
-    Minimum : 23% at 2026-05-11 10:01:00
+    Average : 10%
+    Maximum : 10% at 2026-05-11 14:54:19
+    Minimum : 10% at 2026-05-11 14:54:19
   [Samples]
     Data Points: 3 samples
 

@@ -22,7 +22,7 @@ fi
 echo "====== STATISTICS REPORT ======"
 echo ""
 
-awk -v start="$START_FILTER" -v end="$END_FILTER" '
+gawk -v start="$START_FILTER" -v end="$END_FILTER" '
 {
     # Extract timestamp: [YYYY-MM-DD HH:MM:SS]
     match($0, /\[([0-9-]+ [0-9:]+)\]/, ts_arr)
