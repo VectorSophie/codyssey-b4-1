@@ -14,7 +14,7 @@
 - [x] 방화벽(UFW) 활성화 및 20022/tcp, 15034/tcp만 허용
 - [x] 계정/그룹(agent-admin/dev/test, agent-common/core) 생성
 - [x] 디렉토리 구조 및 권한(ACL 포함) 설정
-- [ ] 앱 Boot Sequence 5단계 [OK] 및 "Agent READY" 확인
+- [x] 앱 Boot Sequence 5단계 [OK] 및 "Agent READY" 확인
 - [ ] monitor.sh 구현 및 실행 결과 확인
 - [ ] crontab 매분 실행 등록 및 자동 실행 확인
 
@@ -246,6 +246,59 @@ export AGENT_UPLOAD_DIR=$AGENT_HOME/upload_files
 export AGENT_KEY_PATH=$AGENT_HOME/api_keys/t_secret.key
 export AGENT_LOG_DIR=/var/log/agent-app
 EOF
+```
+
+### 3.3 애플리케이션 실행 환경 구성
+
+#### 앱 파일 배포
+
+```bash
+# agent-app 바이너리를 AGENT_HOME에 복사 및 실행 권한 부여
+sudo cp /tmp/agent-app $AGENT_HOME/agent-app
+sudo chown agent-admin:agent-core $AGENT_HOME/agent-app
+sudo chmod 750 $AGENT_HOME/agent-app
+
+# 키 파일 존재 확인
+cat $AGENT_KEY_PATH
+# agent_api_key_test
+```
+
+#### 앱 실행 (agent-admin 계정으로)
+
+```bash
+# agent-admin 계정으로 전환 후 실행
+sudo -u agent-admin bash -c "
+  export AGENT_HOME=/home/agent-admin/agent-app
+  export AGENT_PORT=15034
+  export AGENT_UPLOAD_DIR=\$AGENT_HOME/upload_files
+  export AGENT_KEY_PATH=\$AGENT_HOME/api_keys/t_secret.key
+  export AGENT_LOG_DIR=/var/log/agent-app
+  \$AGENT_HOME/agent-app
+"
+```
+
+**Boot Sequence 출력 결과**:
+```
+> Starting Agent Boot Sequence...
+[1/5] Checking User Account               [OK]
+... Running as service user 'agent-admin' (uid=1001)
+[2/5] Verifying Environment Variables     [OK]
+... All required Envs correct
+[3/5] Checking Required Files             [OK]
+... Verified key file with correct key string.
+[4/5] Checking Port Availability          [OK]
+... Port 15034 is available.
+[5/5] Verifying Log Permission            [OK]
+... Log directory is writable: /var/log/agent-app
+------------------------------------------------------------
+All Boot Checks Passed!
+Agent READY
+```
+
+**포트 리슨 상태 확인**:
+```bash
+ss -tulnp | grep 15034
+# tcp   LISTEN 0   128   0.0.0.0:15034   0.0.0.0:*   users:(("agent-app",pid=5678,fd=5))
 ```
 
 ## 4. 심층 분석
