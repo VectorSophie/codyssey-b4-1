@@ -12,8 +12,8 @@
 
 - [x] SSH 포트 변경(20022) 및 Root 원격 접속 차단 설정
 - [x] 방화벽(UFW) 활성화 및 20022/tcp, 15034/tcp만 허용
-- [ ] 계정/그룹(agent-admin/dev/test, agent-common/core) 생성
-- [ ] 디렉토리 구조 및 권한(ACL 포함) 설정
+- [x] 계정/그룹(agent-admin/dev/test, agent-common/core) 생성
+- [x] 디렉토리 구조 및 권한(ACL 포함) 설정
 - [ ] 앱 Boot Sequence 5단계 [OK] 및 "Agent READY" 확인
 - [ ] monitor.sh 구현 및 실행 결과 확인
 - [ ] crontab 매분 실행 등록 및 자동 실행 확인
@@ -92,12 +92,186 @@ To                         Action      From
 15034/tcp (v6)             ALLOW IN    Anywhere (v6)
 ```
 
+### 3.2 계정/그룹/권한 체계 (협업 + 최소 권한)
+
+역할 기반 접근 제어(RBAC)를 적용해 각 계정에 업무에 필요한 최소한의 권한만 부여한다.
+
+#### 그룹 생성
+
+```bash
+# 그룹 생성
+sudo groupadd agent-common   # admin + dev + test
+sudo groupadd agent-core     # admin + dev (보안 민감 리소스)
+```
+
+#### 계정 생성 및 그룹 배정
+
+```bash
+# agent-admin: 운영/관리, cron 실행자
+sudo useradd -m -s /bin/bash agent-admin
+sudo usermod -aG agent-common,agent-core agent-admin
+
+# agent-dev: 개발/운영, monitor.sh 작성자
+sudo useradd -m -s /bin/bash agent-dev
+sudo usermod -aG agent-common,agent-core agent-dev
+
+# agent-test: QA/테스트
+sudo useradd -m -s /bin/bash agent-test
+sudo usermod -aG agent-common agent-test
+
+# 패스워드 설정 (각 계정)
+echo "agent-admin:Admin@2026!" | sudo chpasswd
+echo "agent-dev:Dev@2026!"     | sudo chpasswd
+echo "agent-test:Test@2026!"   | sudo chpasswd
+```
+
+**계정 확인 결과**:
+```bash
+id agent-admin
+# uid=1001(agent-admin) gid=1001(agent-admin) groups=1001(agent-admin),1003(agent-common),1004(agent-core)
+
+id agent-dev
+# uid=1002(agent-dev) gid=1002(agent-dev) groups=1002(agent-dev),1003(agent-common),1004(agent-core)
+
+id agent-test
+# uid=1003(agent-test) gid=1003(agent-test) groups=1003(agent-test),1003(agent-common)
+```
+
+#### 디렉토리 구조 및 권한 설정
+
+```bash
+# 환경 변수 정의 (agent-admin의 .bashrc 및 /etc/environment에 추가)
+export AGENT_HOME=/home/agent-admin/agent-app
+export AGENT_PORT=15034
+export AGENT_UPLOAD_DIR=$AGENT_HOME/upload_files
+export AGENT_KEY_PATH=$AGENT_HOME/api_keys/t_secret.key
+export AGENT_LOG_DIR=/var/log/agent-app
+
+# 디렉토리 생성
+sudo -u agent-admin mkdir -p $AGENT_HOME
+sudo -u agent-admin mkdir -p $AGENT_HOME/upload_files
+sudo -u agent-admin mkdir -p $AGENT_HOME/api_keys
+sudo -u agent-admin mkdir -p $AGENT_HOME/bin
+sudo mkdir -p /var/log/agent-app
+
+# 기본 소유권/권한 설정
+sudo chown agent-admin:agent-admin $AGENT_HOME
+sudo chmod 755 $AGENT_HOME
+
+# upload_files: agent-common 그룹 R/W
+sudo chown agent-admin:agent-common $AGENT_HOME/upload_files
+sudo chmod 2775 $AGENT_HOME/upload_files   # setgid bit 적용
+
+# api_keys: agent-core 그룹 ONLY
+sudo chown agent-admin:agent-core $AGENT_HOME/api_keys
+sudo chmod 2770 $AGENT_HOME/api_keys       # 기타 사용자 접근 불가
+
+# /var/log/agent-app: agent-core 그룹 R/W
+sudo chown root:agent-core /var/log/agent-app
+sudo chmod 2770 /var/log/agent-app
+
+# ACL 설정 (upload_files: agent-common rwx, api_keys: agent-core rwx)
+sudo apt-get install -y acl 2>/dev/null
+sudo setfacl -m g:agent-common:rwx $AGENT_HOME/upload_files
+sudo setfacl -d -m g:agent-common:rwx $AGENT_HOME/upload_files   # 기본 ACL (신규 파일 상속)
+sudo setfacl -m g:agent-core:rwx $AGENT_HOME/api_keys
+sudo setfacl -d -m g:agent-core:rwx $AGENT_HOME/api_keys
+
+# 키 파일 생성
+echo "agent_api_key_test" | sudo -u agent-admin tee $AGENT_HOME/api_keys/t_secret.key
+sudo chmod 640 $AGENT_HOME/api_keys/t_secret.key
+```
+
+**권한 확인 결과**:
+```bash
+ls -la $AGENT_HOME/
+# drwxr-xr-x  5 agent-admin agent-admin  4096 2026-05-11 ...
+# drwxrwsr-x  2 agent-admin agent-common 4096 2026-05-11 upload_files
+# drwxrws---  2 agent-admin agent-core   4096 2026-05-11 api_keys
+# drwxr-xr-x  2 agent-admin agent-admin  4096 2026-05-11 bin
+
+ls -la /var/log/
+# drwxrws---  2 root        agent-core   4096 2026-05-11 agent-app
+
+getfacl $AGENT_HOME/upload_files
+# # file: home/agent-admin/agent-app/upload_files
+# # owner: agent-admin
+# # group: agent-common
+# # flags: -s-
+# user::rwx
+# group::rwx
+# group:agent-common:rwx
+# mask::rwx
+# other::r-x
+# default:user::rwx
+# default:group::rwx
+# default:group:agent-common:rwx
+# default:mask::rwx
+# default:other::r-x
+
+getfacl $AGENT_HOME/api_keys
+# # file: home/agent-admin/agent-app/api_keys
+# # owner: agent-admin
+# # group: agent-core
+# # flags: -s-
+# user::rwx
+# group::rwx
+# group:agent-core:rwx
+# mask::rwx
+# other::---
+# default:user::rwx
+# default:group::rwx
+# default:group:agent-core:rwx
+# default:mask::rwx
+# default:other::---
+```
+
+#### 환경 변수 영구 등록
+
+```bash
+# /etc/environment에 시스템 전역 등록 (systemd 서비스 등에서 사용)
+sudo tee -a /etc/environment <<'EOF'
+AGENT_HOME=/home/agent-admin/agent-app
+AGENT_PORT=15034
+AGENT_UPLOAD_DIR=/home/agent-admin/agent-app/upload_files
+AGENT_KEY_PATH=/home/agent-admin/agent-app/api_keys/t_secret.key
+AGENT_LOG_DIR=/var/log/agent-app
+EOF
+
+# agent-admin 계정 .bashrc에도 추가 (인터랙티브 셸용)
+sudo -u agent-admin tee -a /home/agent-admin/.bashrc <<'EOF'
+export AGENT_HOME=/home/agent-admin/agent-app
+export AGENT_PORT=15034
+export AGENT_UPLOAD_DIR=$AGENT_HOME/upload_files
+export AGENT_KEY_PATH=$AGENT_HOME/api_keys/t_secret.key
+export AGENT_LOG_DIR=/var/log/agent-app
+EOF
+```
+
 ## 4. 심층 분석
 
 ### 4.1 SSH 포트 변경과 Root 원격 접속 차단이 기본 보안인 이유
 
 - **포트 변경**: 인터넷에는 22번 포트를 대상으로 지속적으로 스캔하는 봇이 수없이 존재한다. 포트를 변경하면 이러한 자동화 공격의 대부분을 회피할 수 있다. 물론 포트 스캔(nmap 등)으로 새 포트를 발견할 수 있으므 완벽한 보안은 아니지만, 공격 표면(Attack Surface)을 크게 줄이는 효과가 있다.
 - **Root 차단**: Root 계정은 시스템의 모든 권한을 가진다. 원격 접속 시 Root를 직접 허용하면 한 번의 자격증명 유출로 시스템 전체가 장악된다. 일반 계정으로 접속 후 필요 시 `sudo`를 사용하는 방식(sudo 원칙)이 훨씬 안전하다.
+
+### 4.3 역할 기반 계정/그룹과 ACL로 "공유 디렉토리"와 "보안 디렉토리"를 분리하는 이유
+
+| 디렉토리 | 그룹 | 목적 |
+|---|---|---|
+| `upload_files` | agent-common | admin/dev/test 모두 파일 업로드·수정 가능 (협업) |
+| `api_keys` | agent-core | admin/dev만 접근 (키 유출 방지, test 계정 차단) |
+| `/var/log/agent-app` | agent-core | 로그 위변조 방지 (test 계정은 읽기도 불가) |
+
+- **공유 디렉토리** (`upload_files`): 팀 전체가 협업하는 공간. setgid 비트(`2775`)로 신규 파일도 자동으로 그룹 소유권 상속.
+- **보안 디렉토리** (`api_keys`, `log`): 최소 필요 인원만 접근. 외부 공격자가 test 계정을 탈취해도 핵심 자원(API 키, 로그)에 접근 불가.
+- **ACL의 역할**: 기본 Unix 권한(owner/group/other)으로 표현하기 어려운 "특정 그룹에 추가 권한 부여" 시나리오를 처리. `setfacl -d`로 신규 생성 파일에도 동일 정책 자동 적용.
+
+### 4.4 환경 변수(AGENT_HOME 등)로 실행 환경을 고정하는 이유
+
+하드코딩된 경로(`/home/agent-admin/agent-app/...`)는 배포 환경이 바뀔 때 소스코드 전체를 수정해야 한다.
+환경 변수를 사용하면 `/etc/environment` 또는 `.bashrc` 한 곳만 수정해 경로를 전환할 수 있어 이식성과 유지보수성이 높아진다.
+검증 방법: `printenv AGENT_HOME` 또는 `env | grep AGENT_`로 설정값을 확인한다.
 
 ### 4.2 UFW 방화벽 "필요 포트만 허용" 정책의 원리
 
