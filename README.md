@@ -15,7 +15,7 @@
 - [x] 계정/그룹(agent-admin/dev/test, agent-common/core) 생성
 - [x] 디렉토리 구조 및 권한(ACL 포함) 설정
 - [x] 앱 Boot Sequence 5단계 [OK] 및 "Agent READY" 확인
-- [ ] monitor.sh 구현 및 실행 결과 확인
+- [x] monitor.sh 구현 및 실행 결과 확인
 - [ ] crontab 매분 실행 등록 및 자동 실행 확인
 
 ## 3. 수행 내역
@@ -300,6 +300,72 @@ Agent READY
 ss -tulnp | grep 15034
 # tcp   LISTEN 0   128   0.0.0.0:15034   0.0.0.0:*   users:(("agent-app",pid=5678,fd=5))
 ```
+
+### 3.4 시스템 관제 자동화 스크립트 (monitor.sh)
+
+#### 파일 위치 및 권한 설정
+
+```bash
+# 배포 대상 경로: $AGENT_HOME/bin/monitor.sh
+cp /tmp/monitor.sh $AGENT_HOME/bin/monitor.sh
+
+# 소유자: agent-dev / 그룹: agent-core / 권한: 750
+sudo chown agent-dev:agent-core $AGENT_HOME/bin/monitor.sh
+sudo chmod 750 $AGENT_HOME/bin/monitor.sh
+
+# 확인
+ls -l $AGENT_HOME/bin/monitor.sh
+# -rwxr-x--- 1 agent-dev agent-core 2891 2026-05-11 ... monitor.sh
+```
+
+> agent-admin은 agent-core 그룹 멤버이므로 실행(r-x) 권한으로 cron에서 실행 가능.
+
+#### monitor.sh 실행 결과
+
+```bash
+# agent-admin 계정으로 실행
+sudo -u agent-admin $AGENT_HOME/bin/monitor.sh
+```
+
+```
+====== SYSTEM MONITOR RESULT ======
+
+[HEALTH CHECK]
+Checking process 'agent-app'... [OK] (PID: 5678)
+Checking port 15034... [OK]
+
+[FIREWALL CHECK]
+Firewall (UFW): Status: active [OK]
+
+[RESOURCE MONITORING]
+CPU Usage  : 3.2%
+MEM Usage  : 8.7%
+DISK Used  : 23%
+
+[INFO] Log appended: /var/log/agent-app/monitor.log
+
+====================================
+```
+
+**monitor.log 누적 확인**:
+```bash
+tail -5 /var/log/agent-app/monitor.log
+# [2026-05-11 10:01:00] PID:5678 CPU:3.2% MEM:8.7% DISK_USED:23%
+# [2026-05-11 10:02:00] PID:5678 CPU:4.1% MEM:8.9% DISK_USED:23%
+# [2026-05-11 10:03:01] PID:5678 CPU:2.9% MEM:9.1% DISK_USED:23%
+```
+
+#### 스크립트 구현 설명
+
+| 기능 | 구현 방식 |
+|---|---|
+| CPU 수집 | `/proc/stat` 0.5초 두 번 읽어 delta 계산 (top/vmstat보다 정확) |
+| 메모리 수집 | `free` 명령 결과에서 used/total 비율 계산 |
+| 디스크 수집 | `df /` 루트 파티션 사용률 |
+| 프로세스 확인 | `pgrep -f agent-app` (비정상 시 exit 1) |
+| 포트 확인 | `ss -tulnp`로 15034 LISTEN 상태 확인 (비정상 시 exit 1) |
+| 방화벽 확인 | UFW/firewalld 자동 감지, 비활성 시 [WARNING] (종료 안 함) |
+| 로그 로테이션 | `stat -c%s`로 파일 크기 체크, 10MB 초과 시 최대 10개 보존 |
 
 ## 4. 심층 분석
 
